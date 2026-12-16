@@ -30,7 +30,7 @@
 <div id="root"></div>
 
 <script type="text/babel" data-presets="react">
-const { useState, useMemo } = React;
+const { useState, useMemo, useEffect } = React;
 
 // ── LUCIDE ICON BRIDGE ──────────────────────────────────────────────────────
 const LI = (window.lucide && window.lucide.icons) || {};
@@ -188,6 +188,26 @@ const PRODUCTS = [
 ];
 
 const fmt = (n) => `PKR ${n.toLocaleString()}`;
+
+// ── CART PERSISTENCE ───────────────────────────────────────────────────────
+// Only ids and quantities are saved; names and prices are rebuilt from PRODUCTS
+// so a saved cart always shows current prices and drops removed products.
+const CART_KEY = "econova_cart_v1";
+const WA_NUMBER = "923098773221";
+const loadCart = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
+    if (!Array.isArray(saved)) return [];
+    return saved.map(({id, qty}) => {
+      const p = PRODUCTS.find(x => x.id === id);
+      const q = Math.floor(Number(qty));
+      return p && q > 0 ? {...p, qty: q} : null;
+    }).filter(Boolean);
+  } catch { return []; }
+};
+const saveCart = (cart) => {
+  try { localStorage.setItem(CART_KEY, JSON.stringify(cart.map(i => ({id: i.id, qty: i.qty})))); } catch {}
+};
 
 // ── COMPONENTS ──────────────────────────────────────────────────────────────
 
@@ -364,16 +384,19 @@ function CheckoutModal({ cart, onClose, onConfirm }) {
   const orderLines = cart.map(i=>`• ${i.name} ×${i.qty} — ${fmt(i.price*i.qty)}`).join("\n");
   const set = (k,v) => setForm(f=>({...f,[k]:v}));
 
-  const waText = encodeURIComponent(
+  const waUrl = `https://wa.me/${WA_NUMBER}?text=` + encodeURIComponent(
     `New Order — EcoNova International\n\nName: ${form.name}\nPhone: ${form.phone}\nAddress: ${form.address || "-"}\nPayment: ${form.payMethod === "ubl" ? "UBL Bank Transfer" : "EasyPaisa"}\nNotes: ${form.notes || "-"}\n\nItems:\n${orderLines}\n\nTotal: ${fmt(total)}`
   );
 
+  // Open WhatsApp straight from the click (so browsers don't block it).
+  // The cart is kept until the customer confirms they actually sent the message.
   const submit = () => {
-    if (!form.name || !form.phone) { setErr("Please fill in your name and phone number."); return; }
+    if (!form.name.trim() || !form.phone.trim()) { setErr("Please fill in your name and phone number."); return; }
     setErr("");
+    window.open(waUrl, "_blank", "noopener");
     setDone(true);
-    onConfirm();
   };
+  const finish = () => { onConfirm(); onClose(); };
 
   if (done) return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-80 p-4">
@@ -381,20 +404,21 @@ function CheckoutModal({ cart, onClose, onConfirm }) {
         <div className="w-20 h-20 bg-lime-400 rounded-full flex items-center justify-center mx-auto mb-4">
           <Check size={40} className="text-green-900"/>
         </div>
-        <h2 className="text-white font-black text-2xl mb-2">Order Placed!</h2>
-        <p className="text-gray-300 mb-4">Thank you <strong className="text-lime-400">{form.name}</strong>! Your order has been received.</p>
+        <h2 className="text-white font-black text-2xl mb-2">Send Your Order on WhatsApp</h2>
+        <p className="text-gray-300 mb-4">Thank you <strong className="text-lime-400">{form.name}</strong>! WhatsApp has opened with your order filled in. <strong className="text-white">Press Send in WhatsApp</strong> so we receive it.</p>
         <div className="bg-gray-800 rounded-xl p-4 text-left mb-4">
           <p className="text-lime-400 font-bold text-sm mb-2">Next Steps:</p>
-          <p className="text-gray-300 text-xs">1. Send your order to us on WhatsApp using the button below.</p>
+          <p className="text-gray-300 text-xs">1. Send the order message in WhatsApp. If WhatsApp didn't open, use the green button below.</p>
           <p className="text-gray-300 text-xs mt-1">2. Complete payment via your selected method.</p>
           <p className="text-gray-300 text-xs mt-1">3. Send payment screenshot to WhatsApp: <strong className="text-white">0309-8773221</strong></p>
           <p className="text-gray-300 text-xs mt-1">4. Our team will confirm and arrange delivery.</p>
         </div>
-        <a href={`https://wa.me/923098773221?text=${waText}`} target="_blank" rel="noreferrer"
+        <a href={waUrl} target="_blank" rel="noreferrer"
           className="w-full bg-green-500 text-white font-bold px-8 py-3 rounded-xl hover:bg-green-400 flex items-center justify-center gap-2 mb-3">
-          <MessageCircle size={18}/> Send Order on WhatsApp
+          <MessageCircle size={18}/> Open WhatsApp Again
         </a>
-        <button onClick={onClose} className="bg-lime-400 text-green-900 font-bold px-8 py-3 rounded-xl hover:bg-lime-300 w-full">Done</button>
+        <button onClick={finish} className="bg-lime-400 text-green-900 font-bold px-8 py-3 rounded-xl hover:bg-lime-300 w-full mb-2">I've Sent It, Clear My Cart</button>
+        <button onClick={onClose} className="text-gray-400 hover:text-white text-xs underline">Not yet, keep my cart</button>
       </div>
     </div>
   );
@@ -465,8 +489,9 @@ function CheckoutModal({ cart, onClose, onConfirm }) {
           {err && <p className="text-red-400 text-xs font-semibold">{err}</p>}
           <button onClick={submit}
             className="w-full bg-lime-400 text-green-900 font-black py-4 rounded-xl hover:bg-lime-300 transition-all text-base">
-            Confirm Order
+            <span className="inline-flex items-center gap-2"><MessageCircle size={18}/> Confirm &amp; Send on WhatsApp</span>
           </button>
+          <p className="text-gray-500 text-xs text-center">Your order is placed when you send the WhatsApp message.</p>
         </div>
       </div>
     </div>
@@ -476,7 +501,8 @@ function CheckoutModal({ cart, onClose, onConfirm }) {
 // ── MAIN APP ──────────────────────────────────────────────────────────────────
 function App() {
   const [page, setPage] = useState("home");
-  const [cart, setCart] = useState([]);
+  const [cart, setCart] = useState(loadCart);
+  useEffect(() => { saveCart(cart); }, [cart]);
   const [catFilter, setCatFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [showCart, setShowCart] = useState(false);
